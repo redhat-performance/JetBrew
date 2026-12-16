@@ -2,6 +2,7 @@
 - name: Generate password hash for ssh
   set_fact:
     password_hash: "{{ ssh_password | password_hash('sha512') }}"
+  no_log: true
 
 - name: Create ssh user
   user:
