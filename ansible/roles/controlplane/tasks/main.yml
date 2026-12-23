@@ -12,8 +12,41 @@
     kustomize build {{ dt_path }}/examples/dt/perfscale/scalelab/networking/. | tee network.yml | oc apply -f -
 
 - name: apply controlplane CRs
-  shell: |
-    kustomize build {{ dt_path }}/examples/dt/perfscale/scalelab/. | tee cp.yml | oc apply -f -
+  ansible.builtin.shell: |
+    set -euo pipefail
+    umask 077
+    kustomize build {{ dt_path | quote }}/examples/dt/perfscale/scalelab/. > cp.yml
+
+    # Merge the KEK into the generated Secret without writing it to cp.yml.
+    tmp="$(mktemp -d)"
+    trap 'rm -rf "$tmp"' EXIT
+    cp cp.yml "$tmp/"
+    existing_kek="$(oc -n openstack get secret osp-secret --ignore-not-found \
+      -o jsonpath='{.data.BarbicanSimpleCryptoKEK}')"
+    if [ -n "$existing_kek" ]; then
+      kek="$(printf '%s' "$existing_kek" | base64 -d)"
+      printf 'BarbicanSimpleCryptoKEK=%s\n' "$kek" > "$tmp/kek.env"
+    else
+      python3 -c 'from cryptography.fernet import Fernet; print("BarbicanSimpleCryptoKEK=" + Fernet.generate_key().decode())' > "$tmp/kek.env"
+    fi
+
+    cat > "$tmp/kustomization.yaml" <<'EOF'
+    apiVersion: kustomize.config.k8s.io/v1beta1
+    kind: Kustomization
+    resources:
+      - cp.yml
+    secretGenerator:
+      - name: osp-secret
+        namespace: openstack
+        behavior: merge
+        envs:
+          - kek.env
+        options:
+          disableNameSuffixHash: true
+    EOF
+    kustomize build "$tmp" | oc apply -f -
+  args:
+    executable: /bin/bash
 
 - name: wait for control plane to be available
   shell: |
