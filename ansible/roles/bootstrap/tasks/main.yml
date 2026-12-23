@@ -34,9 +34,9 @@
 
 - name: clone architecture repo
   git:
-    repo: https://github.com/masco/architecture.git
+    repo: https://github.com/openstack-k8s-operators/architecture.git
     dest: "{{ dt_path }}"
-    version: bm-ocp
+    version: main
     force: yes
 
 - name: download kustomize lib
