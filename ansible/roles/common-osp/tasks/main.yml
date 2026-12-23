@@ -102,3 +102,49 @@
   shell: |
     oc wait -n openstack-operators openstack openstack --for condition=Ready --timeout=300s
   changed_when: false
+
+- name: Authorize Telemetry to configure monitoring in openstack
+  when: telemetry | default(true) | bool
+  block:
+    - name: Check for the Cluster Observability Operator MonitoringStack editor role
+      ansible.builtin.command: oc get clusterrole coo-monitoringstack-editor --ignore-not-found -o name
+      register: coo_monitoringstack_role
+      changed_when: false
+
+    - name: Grant the Telemetry operator MonitoringStack editor permissions
+      ansible.builtin.shell: |
+        set -o pipefail
+        oc -n openstack create rolebinding telemetry-coo-monitoringstack-editor \
+          --clusterrole=coo-monitoringstack-editor \
+          --serviceaccount=openstack-operators:telemetry-operator-controller-manager \
+          --dry-run=client -o yaml | oc apply -f -
+      args:
+        executable: /bin/bash
+      register: telemetry_monitoringstack_binding
+      changed_when: "'unchanged' not in telemetry_monitoringstack_binding.stdout"
+      when: coo_monitoringstack_role.stdout | trim | length > 0
+
+    - name: Allow Telemetry to update the metric-storage Prometheus instance
+      ansible.builtin.shell: |
+        set -euo pipefail
+        # COO checks a virtual resource that oc create role cannot discover.
+        oc -n openstack apply -f - <<'EOF'
+        apiVersion: rbac.authorization.k8s.io/v1
+        kind: Role
+        metadata:
+          name: telemetry-coo-metric-storage
+        rules:
+          - apiGroups: ["authorization.observability.openshift.io"]
+            resources: ["prometheuses"]
+            resourceNames: ["metric-storage"]
+            verbs: ["update"]
+        EOF
+        oc -n openstack create rolebinding telemetry-coo-metric-storage \
+          --role=telemetry-coo-metric-storage \
+          --serviceaccount=openstack-operators:telemetry-operator-controller-manager \
+          --dry-run=client -o yaml | oc apply -f -
+      args:
+        executable: /bin/bash
+      register: telemetry_prometheus_rbac
+      changed_when: "' created' in telemetry_prometheus_rbac.stdout or ' configured' in telemetry_prometheus_rbac.stdout"
+      when: coo_monitoringstack_role.stdout | trim | length > 0
